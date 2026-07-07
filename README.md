@@ -1,4 +1,5 @@
 # 🧅 MandiIQ — AI-Powered Mandi Arbitrage Intelligence
+📊 **Data source:** Government of India Agmarknet (data.gov.in)
 
 MandiIQ is a decision-support platform that helps agricultural traders discover **profitable mandi-to-mandi trading opportunities** by considering real-world constraints like:
 
