@@ -9,7 +9,7 @@ MandiIQ is a decision-support platform that helps agricultural traders discover 
 
 Instead of showing simple price differences, MandiIQ identifies routes that are **consistently profitable and practically executable**.
 
-🔗 **Live Demo:** [Streamlit Link]
+🔗 **Live Demo:** https://mandi-iq.streamlit.app/
 
 ---
 
