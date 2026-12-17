@@ -1,5 +1,18 @@
+
 import os
 import streamlit as st
+import pandas as pd
+import plotly.express as px
+
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from scripts.llm_summary import (
+    generate_summary,
+    risk_label,
+    decision
+)
 
 # =====================================================
 # PAGE CONFIG
@@ -11,30 +24,19 @@ st.set_page_config(
     layout="wide"
 )
 
-import pandas as pd
-import plotly.express as px
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
-from scripts.llm_summary import generate_summary, risk_label, decision
-
 # =====================================================
 # DATABASE CONNECTION
 # =====================================================
 
 load_dotenv()
 
-# Streamlit Cloud Secrets first, local .env as fallback
 try:
     db_url = st.secrets.get("DB_URL") or os.getenv("DB_URL")
 except Exception:
     db_url = os.getenv("DB_URL")
 
 if not db_url:
-    st.error(
-        "Database URL is missing. "
-        "Please configure DB_URL in Streamlit Cloud Secrets or .env."
-    )
+    st.error("Database URL is missing. Configure DB_URL in Streamlit Secrets.")
     st.stop()
 
 try:
@@ -45,15 +47,13 @@ try:
         connect_args={"connect_timeout": 10}
     )
 
-    # Test database connection
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
 
 except SQLAlchemyError:
     st.error(
-        "Unable to connect to the PostgreSQL database. "
-        "Please check your database URL, credentials, server status "
-        "and network access."
+        "Unable to connect to PostgreSQL. "
+        "Check Supabase connection URL, credentials and database status."
     )
     st.stop()
 
@@ -86,59 +86,23 @@ section[data-testid="stSidebar"] {
 
 section[data-testid="stSidebar"] h1,
 section[data-testid="stSidebar"] h2,
-section[data-testid="stSidebar"] h3 {
-    color: #1B5E20 !important;
-}
-
+section[data-testid="stSidebar"] h3,
 section[data-testid="stSidebar"] label {
     color: #1B5E20 !important;
-    font-weight: 700;
 }
 
-section[data-testid="stSidebar"] div[data-baseweb="select"] > div {
-    background: #FDD835 !important;
-    border: 2px solid #F9A825 !important;
-    border-radius: 10px !important;
-}
-
-section[data-testid="stSidebar"] div[data-baseweb="select"] span {
-    color: #1B5E20 !important;
-    font-weight: bold !important;
-}
-
-section[data-testid="stSidebar"] div[data-baseweb="select"] svg {
-    fill: #1B5E20 !important;
-}
-
-ul[data-baseweb="menu"] {
-    background: white !important;
-}
-
-ul[data-baseweb="menu"] li {
-    color: #1B5E20 !important;
-}
-
+section[data-testid="stSidebar"] div[data-baseweb="select"] > div,
 section[data-testid="stSidebar"] div[data-testid="stNumberInput"] input {
     background: #FDD835 !important;
     color: #1B5E20 !important;
-    font-weight: bold !important;
     border: 2px solid #F9A825 !important;
     border-radius: 10px !important;
-}
-
-section[data-testid="stSidebar"] div[data-testid="stNumberInput"] button {
-    background: #F9A825 !important;
-    color: #1B5E20 !important;
 }
 
 section[data-testid="stSidebar"] div[role="radiogroup"] {
     background: #F1F8E9;
     padding: 10px;
     border-radius: 10px;
-}
-
-section[data-testid="stSidebar"] div[role="radiogroup"] label {
-    color: #1B5E20 !important;
 }
 
 div[data-testid="stMetric"] {
@@ -171,47 +135,15 @@ div[data-testid="stMetricValue"] {
 .stButton > button:hover {
     background: #1B5E20;
 }
-
-[data-testid="stDataFrame"] {
-    border-radius: 12px;
-}
-
-.stSlider [data-baseweb="slider"] > div > div {
-    background: #C8E6C9 !important;
-}
-
-.stSlider [role="slider"] {
-    background: #FDD835 !important;
-    border: 3px solid #2E7D32 !important;
-}
-
-button[data-baseweb="tab"] {
-    color: #1B5E20 !important;
-}
-
-button[data-baseweb="tab"][aria-selected="true"] {
-    background: #FDD835 !important;
-    border-radius: 8px;
-}
-
-details {
-    background: white;
-    border-radius: 12px;
-    padding: 8px;
-}
-
-.stCaption {
-    color: #4E4E4E !important;
-}
 </style>
 """, unsafe_allow_html=True)
 
 # =====================================================
-# PAGE HEADER
+# HEADER
 # =====================================================
 
 st.title("🧅 MandiIQ")
-st.subheader("AI Powered Mandi Arbitrage Intelligence")
+st.subheader("Agricultural Mandi Arbitrage Intelligence")
 
 # =====================================================
 # LOAD DATA
@@ -227,15 +159,11 @@ try:
     df = pd.read_sql(text(query), engine)
 
 except SQLAlchemyError:
-    st.error(
-        "Unable to load market opportunity data. "
-        "Please check whether market_opportunity_summary exists "
-        "in your PostgreSQL database."
-    )
+    st.error("Unable to load market opportunity data.")
     st.stop()
 
 if df.empty:
-    st.warning("No market opportunity data is currently available.")
+    st.warning("No market opportunity data available.")
     st.stop()
 
 required_columns = [
@@ -249,7 +177,7 @@ required_columns = [
     "days_observed",
     "profitable_days",
     "min_profit",
-    "max_profit",
+    "max_profit"
 ]
 
 missing_columns = [
@@ -257,21 +185,17 @@ missing_columns = [
 ]
 
 if missing_columns:
-    st.error(
-        f"Required database columns are missing: {missing_columns}. "
-        "Re-run scripts/arbitrage_v2.py and reload "
-        "market_opportunity_summary into PostgreSQL."
-    )
+    st.error(f"Missing database columns: {missing_columns}")
     st.stop()
 
 # =====================================================
-# RISK (shared rules live in scripts/llm_summary.py)
+# RISK
 # =====================================================
 
 df["Risk"] = df["persistence_percent"].apply(risk_label)
 
 # =====================================================
-# READABLE TABLE HELPER
+# TABLE HELPER
 # =====================================================
 
 DISPLAY_COLUMNS = {
@@ -284,19 +208,18 @@ DISPLAY_COLUMNS = {
     "min_profit": "Worst day (₹/quintal)",
     "max_profit": "Best day (₹/quintal)",
     "avg_transport": "Transport (₹/quintal)",
-    "Risk": "Risk",
+    "Risk": "Risk"
 }
 
 
 def show_table(frame):
     st.dataframe(
-        frame[list(DISPLAY_COLUMNS)]
-        .rename(columns=DISPLAY_COLUMNS)
-        .round(1),
-        use_container_width=True,
+        frame[list(DISPLAY_COLUMNS)].rename(
+            columns=DISPLAY_COLUMNS
+        ).round(1),
+        width="stretch",
         hide_index=True
     )
-
 
 # =====================================================
 # TRADER INPUT
@@ -307,7 +230,7 @@ st.sidebar.header("🚜 Trader Input")
 markets = sorted(df["market_from"].dropna().unique())
 
 if not markets:
-    st.warning("No source markets are available.")
+    st.warning("No source markets available.")
     st.stop()
 
 market = st.sidebar.selectbox(
@@ -329,13 +252,19 @@ goal = st.sidebar.radio(
 filtered = df[df["market_from"] == market].copy()
 
 if filtered.empty:
-    st.warning("No historical routes found from this market.")
+    st.warning("No historical routes found.")
     st.stop()
 
-filtered = filtered.sort_values(
-    "persistence_percent" if goal == "Lowest Risk" else "score",
-    ascending=False
-)
+if goal == "Lowest Risk":
+    filtered = filtered.sort_values(
+        ["persistence_percent", "avg_profit"],
+        ascending=[False, False]
+    )
+else:
+    filtered = filtered.sort_values(
+        "score",
+        ascending=False
+    )
 
 trader_best = filtered.iloc[0]
 
@@ -343,10 +272,8 @@ trader_best = filtered.iloc[0]
 # TRADER RECOMMENDATION
 # =====================================================
 
-# avg_profit is ALREADY net of transport, spoilage and other costs,
-# so transport must not be subtracted again.
-net_profit = trader_best["avg_profit"] * quantity
-transport_cost = trader_best["avg_transport"] * quantity
+net_profit = float(trader_best["avg_profit"]) * quantity
+transport_cost = float(trader_best["avg_transport"]) * quantity
 
 trader_risk = risk_label(
     trader_best["persistence_percent"]
@@ -359,8 +286,7 @@ col1, col2, col3, col4 = st.columns(4)
 
 col1.metric(
     "💰 Expected Profit / Quintal",
-    f"₹{trader_best['avg_profit']:.0f}",
-    help="Average over all observed days, after transport, spoilage and costs."
+    f"₹{trader_best['avg_profit']:.0f}"
 )
 
 col2.metric(
@@ -379,7 +305,7 @@ col4.metric(
 )
 
 st.success(f"""
-### 📢 Today's Recommendation
+### 📢 Historical Route Recommendation
 
 **Buy From:** {trader_best['market_from']}
 
@@ -389,24 +315,27 @@ st.success(f"""
 
 **Transport Cost (already included in profit):** ₹{transport_cost:,.0f}
 
-**Expected Net Profit:** ₹{net_profit:,.0f}
+**Historical Net Profit Estimate:** ₹{net_profit:,.0f}
 
 **Worked On:** {profitable_days} of {days_observed} days ({trader_best['persistence_percent']:.1f}%)
 
-**Worst Day:** ₹{trader_best['min_profit'] * quantity:,.0f} | **Best Day:** ₹{trader_best['max_profit'] * quantity:,.0f}
+**Worst Observed Profit:** ₹{trader_best['min_profit'] * quantity:,.0f}
+
+**Best Observed Profit:** ₹{trader_best['max_profit'] * quantity:,.0f}
 
 **Risk:** {trader_risk}
 """)
 
 # =====================================================
-# TRADE DECISION (same rules as the advisor below)
+# SHARED TRADE DECISION
 # =====================================================
 
 level, message = decision(trader_best)
+
 getattr(st, level)(message)
 
 st.caption(
-    "Based on historical price patterns. Not a forecast or a guarantee."
+    "Based on historical price patterns, not a live price guarantee or forecast."
 )
 
 # =====================================================
@@ -435,12 +364,12 @@ col2.metric(
 )
 
 col3.metric(
-    "Best Route (Overall)",
+    "Best Route Overall",
     f"{overall_best['market_from']} → {overall_best['market_to']}"
 )
 
 # =====================================================
-# TOP TRADING ROUTES
+# TOP ROUTES
 # =====================================================
 
 st.subheader("Top Trading Routes")
@@ -454,11 +383,11 @@ show_table(df.head(15))
 chart_labels = {
     "market_to": "Sell market",
     "avg_profit": "Avg profit (₹/quintal)",
-    "persistence_percent": "% of days profitable",
+    "persistence_percent": "% days profitable",
     "avg_price_gap": "Avg price gap (₹/quintal)",
     "avg_transport": "Transport (₹/quintal)",
     "market_from": "Buy market",
-    "score": "Score",
+    "score": "Score"
 }
 
 fig = px.bar(
@@ -475,10 +404,7 @@ fig = px.bar(
     title="Top 10 Profitable Routes"
 )
 
-st.plotly_chart(
-    fig,
-    use_container_width=True
-)
+st.plotly_chart(fig, width="stretch")
 
 fig2 = px.scatter(
     df,
@@ -491,38 +417,34 @@ fig2 = px.scatter(
     title="Profit vs Persistence"
 )
 
-st.plotly_chart(
-    fig2,
-    use_container_width=True
-)
+st.plotly_chart(fig2, width="stretch")
 
 # =====================================================
-# ADVISOR
+# TRADING ADVISOR
 # =====================================================
 
-st.subheader("🤖 AI Trading Assistant")
+st.subheader("🤖 MandiIQ Data-Driven Trading Advisor")
 
 if st.button("Generate Recommendation"):
 
-    try:
-        top_route = filtered.head(1)
-        summary = generate_summary(top_route, df)
-        st.markdown(summary)
+    summary = generate_summary(
+        filtered.head(1),
+        df
+    )
 
-    except Exception:
-        st.warning(
-            "The recommendation could not be generated. "
-            "Please check the data and try again."
-        )
+    st.markdown(summary)
 
 # =====================================================
-# BUSINESS INSIGHT
+# BUSINESS INSIGHTS
 # =====================================================
 
-st.subheader("📊 Quick Business Insight")
+st.subheader("📊 Quick Business Insights")
 
-best_routes = len(df[df["avg_profit"] > 200])
-safe_routes = len(df[df["persistence_percent"] > 50])
+best_routes = int((df["avg_profit"] > 200).sum())
+
+safe_routes = int(
+    (df["persistence_percent"] >= SAFE_PERSISTENCE).sum()
+)
 
 col1, col2 = st.columns(2)
 
@@ -532,9 +454,7 @@ with col1:
 
 **{best_routes}**
 
-routes average more than
-
-₹200 profit per quintal.
+routes average more than ₹200 per quintal.
 """)
 
 with col2:
@@ -543,9 +463,7 @@ with col2:
 
 **{safe_routes}**
 
-routes worked on more than
-
-50% of observed days.
+routes have at least 50% historical persistence.
 """)
 
 # =====================================================
@@ -553,13 +471,13 @@ routes worked on more than
 # =====================================================
 
 with st.expander("View Complete Dataset"):
-    st.dataframe(df, use_container_width=True)
+    st.dataframe(df, width="stretch")
 
 # =====================================================
 # FOOTER
 # =====================================================
 
 st.caption(
-    "MandiIQ • AI Powered Agricultural Market Intelligence "
-    "• Built using Python, PostgreSQL, Streamlit & SQL"
+    "MandiIQ • Agricultural Market Intelligence "
+    "• Python, PostgreSQL, Streamlit & SQL"
 )
