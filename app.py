@@ -1,4 +1,3 @@
-
 import os
 import streamlit as st
 
@@ -17,7 +16,7 @@ import plotly.express as px
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
-from scripts.llm_summary import generate_summary
+from scripts.llm_summary import generate_summary, risk_label, decision
 
 # =====================================================
 # DATABASE CONNECTION
@@ -244,8 +243,13 @@ required_columns = [
     "market_to",
     "avg_profit",
     "avg_transport",
+    "avg_price_gap",
     "persistence_percent",
-    "score"
+    "score",
+    "days_observed",
+    "profitable_days",
+    "min_profit",
+    "max_profit",
 ]
 
 missing_columns = [
@@ -254,23 +258,45 @@ missing_columns = [
 
 if missing_columns:
     st.error(
-        f"Required database columns are missing: {missing_columns}"
+        f"Required database columns are missing: {missing_columns}. "
+        "Re-run scripts/arbitrage_v2.py and reload "
+        "market_opportunity_summary into PostgreSQL."
     )
     st.stop()
 
 # =====================================================
-# RISK CALCULATION
+# RISK (shared rules live in scripts/llm_summary.py)
 # =====================================================
 
-def risk_label(x):
-    if x > 50:
-        return "🟢 Low"
-    elif x > 20:
-        return "🟡 Medium"
-    return "🔴 High"
-
-
 df["Risk"] = df["persistence_percent"].apply(risk_label)
+
+# =====================================================
+# READABLE TABLE HELPER
+# =====================================================
+
+DISPLAY_COLUMNS = {
+    "market_from": "From",
+    "market_to": "To",
+    "days_observed": "Days observed",
+    "profitable_days": "Profitable days",
+    "persistence_percent": "% days profitable",
+    "avg_profit": "Avg profit (₹/quintal)",
+    "min_profit": "Worst day (₹/quintal)",
+    "max_profit": "Best day (₹/quintal)",
+    "avg_transport": "Transport (₹/quintal)",
+    "Risk": "Risk",
+}
+
+
+def show_table(frame):
+    st.dataframe(
+        frame[list(DISPLAY_COLUMNS)]
+        .rename(columns=DISPLAY_COLUMNS)
+        .round(1),
+        use_container_width=True,
+        hide_index=True
+    )
+
 
 # =====================================================
 # TRADER INPUT
@@ -307,7 +333,7 @@ if filtered.empty:
     st.stop()
 
 filtered = filtered.sort_values(
-    "persistence_percent" if goal == "Lowest Risk" else "avg_profit",
+    "persistence_percent" if goal == "Lowest Risk" else "score",
     ascending=False
 )
 
@@ -317,19 +343,24 @@ trader_best = filtered.iloc[0]
 # TRADER RECOMMENDATION
 # =====================================================
 
-gross_profit = trader_best["avg_profit"] * quantity
+# avg_profit is ALREADY net of transport, spoilage and other costs,
+# so transport must not be subtracted again.
+net_profit = trader_best["avg_profit"] * quantity
 transport_cost = trader_best["avg_transport"] * quantity
-net_profit = gross_profit - transport_cost
 
 trader_risk = risk_label(
     trader_best["persistence_percent"]
 )
 
+days_observed = int(trader_best["days_observed"])
+profitable_days = int(trader_best["profitable_days"])
+
 col1, col2, col3, col4 = st.columns(4)
 
 col1.metric(
-    "💰 Profit / Quintal",
-    f"₹{trader_best['avg_profit']:.0f}"
+    "💰 Expected Profit / Quintal",
+    f"₹{trader_best['avg_profit']:.0f}",
+    help="Average over all observed days, after transport, spoilage and costs."
 )
 
 col2.metric(
@@ -338,8 +369,8 @@ col2.metric(
 )
 
 col3.metric(
-    "🎯 Confidence",
-    f"{trader_best['persistence_percent']:.1f}%"
+    "🎯 Worked On",
+    f"{profitable_days} of {days_observed} days"
 )
 
 col4.metric(
@@ -356,27 +387,27 @@ st.success(f"""
 
 **Quantity:** {quantity} quintals
 
-**Estimated Transport Cost:** ₹{transport_cost:,.0f}
+**Transport Cost (already included in profit):** ₹{transport_cost:,.0f}
 
-**Estimated Net Profit:** ₹{net_profit:,.0f}
+**Expected Net Profit:** ₹{net_profit:,.0f}
 
-**Confidence:** {trader_best['persistence_percent']:.1f}%
+**Worked On:** {profitable_days} of {days_observed} days ({trader_best['persistence_percent']:.1f}%)
+
+**Worst Day:** ₹{trader_best['min_profit'] * quantity:,.0f} | **Best Day:** ₹{trader_best['max_profit'] * quantity:,.0f}
 
 **Risk:** {trader_risk}
 """)
 
 # =====================================================
-# TRADE DECISION
+# TRADE DECISION (same rules as the advisor below)
 # =====================================================
 
-if trader_best["persistence_percent"] >= 50:
-    st.success("🟢 Recommendation: SAFE TO TRADE TODAY")
+level, message = decision(trader_best)
+getattr(st, level)(message)
 
-elif trader_best["persistence_percent"] >= 20:
-    st.warning("🟡 Recommendation: Trade Carefully")
-
-else:
-    st.error("🔴 Recommendation: Avoid this route today")
+st.caption(
+    "Based on historical price patterns. Not a forecast or a guarantee."
+)
 
 # =====================================================
 # BEST OPPORTUNITIES
@@ -384,10 +415,7 @@ else:
 
 st.subheader("🏆 Best Opportunities From Your Market")
 
-st.dataframe(
-    filtered.head(5),
-    use_container_width=True
-)
+show_table(filtered.head(5))
 
 st.divider()
 
@@ -417,14 +445,21 @@ col3.metric(
 
 st.subheader("Top Trading Routes")
 
-st.dataframe(
-    df.head(15),
-    use_container_width=True
-)
+show_table(df.head(15))
 
 # =====================================================
 # CHARTS
 # =====================================================
+
+chart_labels = {
+    "market_to": "Sell market",
+    "avg_profit": "Avg profit (₹/quintal)",
+    "persistence_percent": "% of days profitable",
+    "avg_price_gap": "Avg price gap (₹/quintal)",
+    "avg_transport": "Transport (₹/quintal)",
+    "market_from": "Buy market",
+    "score": "Score",
+}
 
 fig = px.bar(
     df.head(10),
@@ -436,6 +471,7 @@ fig = px.bar(
         "avg_price_gap",
         "avg_transport"
     ],
+    labels=chart_labels,
     title="Top 10 Profitable Routes"
 )
 
@@ -451,6 +487,7 @@ fig2 = px.scatter(
     size="score",
     hover_name="market_to",
     color="score",
+    labels=chart_labels,
     title="Profit vs Persistence"
 )
 
@@ -460,7 +497,7 @@ st.plotly_chart(
 )
 
 # =====================================================
-# AI SUMMARY
+# ADVISOR
 # =====================================================
 
 st.subheader("🤖 AI Trading Assistant")
@@ -469,13 +506,13 @@ if st.button("Generate Recommendation"):
 
     try:
         top_route = filtered.head(1)
-        summary = generate_summary(top_route)
+        summary = generate_summary(top_route, df)
         st.markdown(summary)
 
     except Exception:
         st.warning(
-            "AI recommendation could not be generated. "
-            "Please check the AI service configuration."
+            "The recommendation could not be generated. "
+            "Please check the data and try again."
         )
 
 # =====================================================
@@ -495,7 +532,7 @@ with col1:
 
 **{best_routes}**
 
-routes generate more than
+routes average more than
 
 ₹200 profit per quintal.
 """)
@@ -506,9 +543,9 @@ with col2:
 
 **{safe_routes}**
 
-routes have more than
+routes worked on more than
 
-50% historical success.
+50% of observed days.
 """)
 
 # =====================================================
@@ -517,7 +554,6 @@ routes have more than
 
 with st.expander("View Complete Dataset"):
     st.dataframe(df, use_container_width=True)
-    st.divider()
 
 # =====================================================
 # FOOTER

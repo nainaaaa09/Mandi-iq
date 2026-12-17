@@ -1,90 +1,100 @@
+"""
+Decision rules + advisor text for MandiIQ (single source of truth).
+
+The old version of this file had two bugs:
+  * it received ONE row, so its "average" and "route counts" were computed
+    on a single route and contradicted the dashboard;
+  * it always said "YES, trade today" whatever the risk.
+
+Now the app and the advisor both call decision() and risk_label(),
+so they can never disagree.
+
+NOTE: this is rule-based text, not an LLM. Call it "data-driven advisor"
+until a real LLM layer is added.
+"""
+
 import pandas as pd
 
+MIN_DAYS_OBSERVED = 10
+SAFE_PERSISTENCE = 50      # % of days the route worked
+CAREFUL_PERSISTENCE = 20
 
-def generate_summary(df: pd.DataFrame):
 
-    if df.empty:
-        return "No profitable opportunities found."
+def risk_label(persistence_percent: float) -> str:
+    if persistence_percent > SAFE_PERSISTENCE:
+        return "🟢 Low"
+    if persistence_percent > CAREFUL_PERSISTENCE:
+        return "🟡 Medium"
+    return "🔴 High"
 
-    best = df.iloc[0]
 
-    avg_profit = df["avg_profit"].mean()
+def decision(route) -> tuple[str, str]:
+    """Returns (level, message). level is 'success' | 'warning' | 'error'."""
+    days = route.get("days_observed", MIN_DAYS_OBSERVED)
+    persistence = route["persistence_percent"]
 
-    high_profit = len(df[df["avg_profit"] > 200])
+    if days < MIN_DAYS_OBSERVED:
+        return "warning", "Not enough history on this route to judge it reliably."
+    if route["avg_profit"] <= 0:
+        return "error", "Avoid: this route has lost money on average."
+    if persistence >= SAFE_PERSISTENCE:
+        return "success", "Favourable: this route has worked on most days."
+    if persistence >= CAREFUL_PERSISTENCE:
+        return "warning", "Trade carefully: this route works only some days."
+    return "error", "Avoid: this route rarely works."
 
-    persistent = len(df[df["persistence_percent"] > 20])
 
-    report = f"""
-# 🧅 MandiIQ AI Trading Advisor
+def generate_summary(route_df: pd.DataFrame, all_routes: pd.DataFrame = None) -> str:
+    """route_df: one-row frame with the chosen route.
+    all_routes: the full route table, used for market-wide context."""
+    if route_df.empty:
+        return "No route data available for this market."
 
-## 📢 Today's Recommendation
+    r = route_df.iloc[0]
+    _, verdict = decision(r)
 
-✅ Buy from **{best['market_from']}**
+    days = int(r.get("days_observed", 0))
+    won = int(r.get("profitable_days", 0))
 
-🚛 Sell at **{best['market_to']}**
+    text = f"""
+# 🧅 MandiIQ Trading Advisor
 
-💰 Expected Profit
+## {r['market_from']} → {r['market_to']}
 
-Rs {best['avg_profit']:.0f} per quintal
+**Verdict:** {verdict}
 
-🎯 Confidence
-
-{best['persistence_percent']:.1f}%
-
+**Risk:** {risk_label(r['persistence_percent'])}
 
 ---
 
-## Should you trade today?
+### What the history says
 
-YES.
-
-This route has one of the highest historical profits and has remained profitable on many trading days.
-
----
-
-## Risk Level
-
+- Worked on **{won} of {days} days** ({r['persistence_percent']:.1f}%)
+- Average profit over **all** days: **₹{r['avg_profit']:.0f} per quintal** (after transport, spoilage and costs)
+- Best day: ₹{r['max_profit']:.0f} | Worst day: ₹{r['min_profit']:.0f} per quintal
 """
 
-    if best["persistence_percent"] > 50:
-        report += "🟢 LOW RISK\n"
+    if all_routes is not None and not all_routes.empty:
+        high_profit = int((all_routes["avg_profit"] > 200).sum())
+        reliable = int(
+            (all_routes["persistence_percent"] > SAFE_PERSISTENCE).sum()
+        )
+        text += f"""
+### Across all routes
 
-    elif best["persistence_percent"] > 20:
-        report += "🟡 MEDIUM RISK\n"
-
-    else:
-        report += "🔴 HIGH RISK\n"
-
-    report += f"""
-
----
-
-## Top Insights
-
-• Average profit across routes
-
-Rs {avg_profit:.0f}/quintal
-
-• Routes earning more than Rs200
-
-{high_profit}
-
-• Consistently profitable routes
-
-{persistent}
-
----
-
-## Simple Advice
-
-✔ Transport goods early morning.
-
-✔ Focus on high-confidence routes.
-
-✔ Avoid routes below 10% persistence.
-
-✔ Recheck prices before dispatch.
-
+- Average profit: ₹{all_routes['avg_profit'].mean():.0f} per quintal
+- Routes averaging more than ₹200: {high_profit}
+- Routes that worked on more than {SAFE_PERSISTENCE}% of days: {reliable}
 """
 
-    return report
+    text += f"""
+---
+
+### Simple advice
+
+- Prefer routes that worked on more than {SAFE_PERSISTENCE}% of days.
+- Treat routes below {CAREFUL_PERSISTENCE}% as high risk.
+- Recheck both mandi prices before dispatch.
+- These are historical patterns, not a forecast or a guarantee.
+"""
+    return text
